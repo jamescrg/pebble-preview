@@ -1,0 +1,509 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pebble preview</title>
+<style>
+  :root {
+    --bg: #17181b; --panel: #1f2126; --line: #30333a; --text: #e6e7ea; --dim: #8e929b;
+    --accent: #f0b429; --bad: #ff7b6b; --field: #2a2d34;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: grid; grid-template-columns: 300px 1fr;
+  }
+  aside {
+    background: var(--panel); border-right: 1px solid var(--line);
+    overflow-y: auto; padding: 14px 16px 24px;
+  }
+  main { overflow: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; }
+  h1 { font-size: 14px; margin: 0 0 12px; letter-spacing: .02em; }
+  h2 {
+    font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em;
+    color: var(--dim); margin: 18px 0 8px; padding-top: 12px; border-top: 1px solid var(--line);
+  }
+  label.row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px; margin: 6px 0; }
+  label.row > span { overflow: hidden; text-overflow: ellipsis; }
+  label.row small { color: var(--dim); }
+  input, select, button {
+    font: inherit; color: var(--text); background: var(--field);
+    border: 1px solid var(--line); border-radius: 5px; padding: 4px 7px;
+  }
+  input[type=number] { width: 86px; }
+  input[type=time] { width: 110px; }
+  input[type=range] { width: 120px; padding: 0; accent-color: var(--accent); }
+  input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); }
+  input[type=color] { width: 44px; height: 26px; padding: 2px; }
+  select { max-width: 160px; }
+  button { cursor: pointer; }
+  button:hover { border-color: var(--dim); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .seg { display: inline-flex; }
+  .seg button { border-radius: 0; margin-left: -1px; min-width: 34px; }
+  .seg button:first-child { border-radius: 5px 0 0 5px; margin-left: 0; }
+  .seg button:last-child { border-radius: 0 5px 5px 0; }
+  .seg button.on { background: var(--accent); color: #1a1300; border-color: var(--accent); }
+  .buttons { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0; }
+  .platforms { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 10px; }
+  .platforms label { display: flex; align-items: center; gap: 6px; }
+  .note { color: var(--dim); margin: 6px 0; }
+
+  #stage { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+  figure { margin: 0; display: flex; flex-direction: column; align-items: flex-start; }
+  figure .screen { display: block; outline: 1px solid var(--line); background: #000; position: relative; }
+  figure.round .screen, figure.round canvas { border-radius: 50%; }
+  canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+  figcaption { color: var(--dim); margin-top: 8px; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  figcaption b { color: var(--text); font-weight: 600; }
+  figure.error figcaption .state { color: var(--bad); }
+  figure.building .screen { opacity: .45; }
+  pre {
+    margin: 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line);
+    border-radius: 6px; white-space: pre-wrap; word-break: break-word;
+    font: 12px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  }
+  #errors { border-color: var(--bad); color: #ffd9d3; }
+  #log { color: var(--dim); max-height: 160px; overflow-y: auto; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) {
+    body { grid-template-columns: 1fr; }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    html, body { height: auto; }
+  }
+</style>
+</head>
+<body>
+<aside>
+  <h1>Pebble preview</h1>
+  <label class="row"><span>Watchface</span><select id="project"></select></label>
+  <label class="row"><span>Scale</span><span class="seg" id="scale"></span></label>
+  <label class="row"><span>Colours</span>
+    <select id="colours">
+      <option value="watch">As the screen shows them</option>
+      <option value="raw">As written in the code</option>
+    </select>
+  </label>
+  <div class="buttons">
+    <button id="relaunch" title="Start the watchface again, as if you had just switched to it">Relaunch</button>
+    <button id="tick" title="Move the clock on a minute">+1 minute</button>
+  </div>
+
+  <h2>Platforms</h2>
+  <div class="platforms" id="platforms"></div>
+
+  <h2>Watch</h2>
+  <label class="row"><span>Time</span><input type="time" id="time"></label>
+  <label class="row"><span>Date</span><input type="date" id="date"></label>
+  <div class="buttons"><button id="now">Use the real time</button></div>
+  <label class="row"><span>24-hour clock</span><input type="checkbox" id="h24"></label>
+  <label class="row"><span>Battery <small id="batteryValue"></small></span><input type="range" id="battery" min="0" max="100" step="10"></label>
+  <label class="row"><span>Charging</span><input type="checkbox" id="charging"></label>
+  <label class="row"><span>Phone connected</span><input type="checkbox" id="connected"></label>
+  <label class="row"><span>Quiet Time</span><input type="checkbox" id="quiet"></label>
+  <label class="row"><span>Steps today</span><input type="number" id="steps" min="0" step="100"></label>
+  <label class="row"><span>Timeline Quick View</span><input type="checkbox" id="obstruct"></label>
+
+  <div id="settingsBlock">
+    <h2>Settings</h2>
+    <div id="settings"></div>
+  </div>
+  <div id="keysBlock">
+    <h2>From the phone</h2>
+    <p class="note">Values the phone would send. Blank ones are left out.</p>
+    <div id="keys"></div>
+  </div>
+</aside>
+
+<main>
+  <pre id="errors" hidden></pre>
+  <div id="stage"></div>
+  <pre id="log" hidden></pre>
+</main>
+
+<script>
+// How a colour Pebble's screen really looks, for each of its 64 colours (index r<<4 | g<<2 | b).
+// This is the same correction `pebble screenshot` applies.
+const SCREEN = [[0,0,0],[0,30,65],[0,67,135],[0,104,202],[43,74,44],[39,81,79],[22,99,141],[0,125,206],[94,152,96],[92,155,114],[87,165,162],[76,180,219],[142,227,145],[142,230,158],[138,235,192],[132,245,241],[74,22,27],[72,39,72],[64,72,138],[47,107,204],[86,78,54],[84,84,84],[79,103,144],[65,128,208],[117,154,100],[117,157,118],[113,166,164],[105,181,221],[158,229,148],[157,231,160],[155,236,194],[149,246,242],[153,53,63],[152,62,90],[149,86,148],[143,116,210],[157,91,77],[157,96,100],[154,112,153],[149,135,213],[175,160,114],[174,163,130],[171,171,171],[167,186,226],[201,232,157],[201,234,167],[199,240,200],[195,249,247],[227,84,98],[226,88,116],[225,106,163],[222,131,220],[230,110,107],[230,114,124],[227,127,167],[225,148,223],[241,170,134],[241,173,147],[239,181,184],[236,195,235],[255,238,171],[255,241,181],[255,246,211],[255,255,255]];
+
+// The watches behind the SDK's platform codenames.
+const WATCHES = {
+  aplite: 'Pebble / Pebble Steel', basalt: 'Pebble Time / Time Steel', chalk: 'Pebble Time Round',
+  diorite: 'Pebble 2', emery: 'Pebble Time 2', flint: 'Pebble 2 Duo', gabbro: 'Pebble Round 2',
+};
+
+const $ = id => document.getElementById(id);
+const store = {
+  get(key, fallback) {
+    try { const v = localStorage.getItem('pp:' + key); return v === null ? fallback : JSON.parse(v); }
+    catch (e) { return fallback; }
+  },
+  set(key, value) { try { localStorage.setItem('pp:' + key, JSON.stringify(value)); } catch (e) {} },
+};
+
+let projects = [], project = null;
+let scale = store.get('scale', 1);
+let figures = [];        // one per platform on show
+let streamAbort = null;
+let offset = 0;          // seconds the watch's clock is ahead of the real one
+
+// ------------------------------------------------------------------ server --
+
+function post(path, body) {
+  return fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                       body: JSON.stringify({ project: project.id, ...body }) }).catch(() => {});
+}
+
+function watchCommands() {
+  return [
+    `offset ${offset}`,
+    `24h ${$('h24').checked ? 1 : 0}`,
+    `battery ${$('battery').value} ${$('charging').checked ? 1 : 0} ${$('charging').checked ? 1 : 0}`,
+    `connected ${$('connected').checked ? 1 : 0}`,
+    `quiet ${$('quiet').checked ? 1 : 0}`,
+    `steps ${$('steps').value === '' ? -1 : $('steps').value}`,
+    `obstruct ${$('obstruct').checked ? 1 : 0}`,
+  ];
+}
+
+// Everything the phone would have told the watch: settings plus values such as the weather.
+function message() {
+  const msg = {};
+  for (const el of document.querySelectorAll('[data-key]')) {
+    const value = fieldValue(el);
+    if (value !== null) msg[el.dataset.key] = value;
+  }
+  return msg;
+}
+
+function fieldValue(el) {
+  if (el.type === 'checkbox') return el.checked ? 1 : 0;
+  if (el.type === 'color') return parseInt(el.value.slice(1), 16);
+  if (el.value === '' || !/^-?\d+$/.test(el.value)) return null;
+  return parseInt(el.value, 10);
+}
+
+function sendWatch() { saveFields(); return post('/api/cmd', { cmds: watchCommands() }); }
+function sendMessage() { saveFields(); return post('/api/cmd', { msg: message() }); }
+
+// ---------------------------------------------------------------- controls --
+
+function saveFields() {
+  const saved = {};
+  for (const el of document.querySelectorAll('aside [id], aside [data-field]')) {
+    if (!('value' in el) || el.tagName === 'BUTTON') continue;
+    saved[el.dataset.field || el.id] = el.type === 'checkbox' ? el.checked : el.value;
+  }
+  saved.offset = offset;
+  saved.platforms = [...document.querySelectorAll('#platforms input')].filter(i => i.checked).map(i => i.value);
+  store.set('fields:' + project.id, saved);
+}
+
+function row(label, control, hint) {
+  const wrap = document.createElement('label');
+  wrap.className = 'row';
+  const text = document.createElement('span');
+  text.textContent = label;
+  if (hint) { const small = document.createElement('small'); small.textContent = ' ' + hint; text.append(small); }
+  wrap.append(text, control);
+  return wrap;
+}
+
+// Builds a control for one item of the watchface's Clay settings page.
+function settingControl(item, keyNumber, saved) {
+  const name = item.messageKey;
+  let el;
+  const pick = fallback => (name in saved ? saved[name] : fallback);
+  if (item.type === 'toggle') {
+    el = document.createElement('input');
+    el.type = 'checkbox';
+    el.checked = !!pick(!!item.defaultValue);
+  } else if (item.type === 'select' || item.type === 'radiogroup') {
+    el = document.createElement('select');
+    for (const option of item.options || []) {
+      const o = document.createElement('option');
+      o.value = option.value; o.textContent = option.label;
+      el.append(o);
+    }
+    el.value = pick(String(item.defaultValue));
+  } else if (item.type === 'color') {
+    el = document.createElement('input');
+    el.type = 'color';
+    const d = typeof item.defaultValue === 'number' ? item.defaultValue.toString(16) : String(item.defaultValue || 'ffffff');
+    el.value = pick('#' + d.replace(/^(0x|#)/i, '').padStart(6, '0').toLowerCase());
+  } else {
+    el = document.createElement('input');
+    el.type = 'number';
+    el.value = pick(item.defaultValue ?? '');
+  }
+  el.dataset.field = name;
+  // Settings whose values are words (units, say) are used by the phone and never reach the watch.
+  const sendable = el.tagName !== 'SELECT' || [...el.options].every(o => /^-?\d+$/.test(o.value));
+  if (sendable) el.dataset.key = keyNumber;
+  el.addEventListener('input', sendMessage);
+  return row(item.label || name, el, sendable ? '' : '(phone only)');
+}
+
+function buildProject() {
+  const saved = store.get('fields:' + project.id, {});
+  const set = (id, fallback) => {
+    const el = $(id), v = id in saved ? saved[id] : fallback;
+    if (el.type === 'checkbox') el.checked = v; else el.value = v;
+  };
+  set('h24', false); set('battery', 80); set('charging', false); set('connected', true);
+  set('quiet', false); set('steps', 4321); set('obstruct', false);
+  set('colours', store.get('colours', 'watch'));
+  offset = saved.offset || 0;
+  $('batteryValue').textContent = $('battery').value + '%';
+  showClock();
+
+  const chosen = saved.platforms || project.platforms.map(p => p.name);
+  $('platforms').replaceChildren(...project.platforms.map(p => {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox'; box.value = p.name; box.checked = chosen.includes(p.name);
+    box.addEventListener('change', () => { saveFields(); openStream(); });
+    label.append(box, p.name);
+    return label;
+  }));
+
+  const settings = [], used = new Set();
+  (function walk(items) {
+    for (const item of items || []) {
+      if (item.items) walk(item.items);
+      if (item.messageKey && item.messageKey in project.keys) {
+        settings.push(settingControl(item, project.keys[item.messageKey], saved));
+        used.add(item.messageKey);
+      }
+    }
+  })(project.clay);
+  $('settings').replaceChildren(...settings);
+  $('settingsBlock').hidden = !settings.length;
+
+  const guesses = { TEMPERATURE: 41, CONDITION: 1, IS_DAY: 1 };
+  const keys = Object.entries(project.keys).filter(([name]) => !used.has(name)).map(([name, number]) => {
+    const el = document.createElement('input');
+    el.type = 'number';
+    el.dataset.field = name;
+    el.dataset.key = number;
+    el.value = name in saved ? saved[name] : (guesses[name] ?? '');
+    el.addEventListener('change', sendMessage);
+    return row(name, el);
+  });
+  $('keys').replaceChildren(...keys);
+  $('keysBlock').hidden = !keys.length;
+}
+
+// Shows the watch's clock in the time and date boxes.
+function showClock() {
+  const t = new Date(Date.now() + offset * 1000);
+  const pad = n => String(n).padStart(2, '0');
+  $('time').value = pad(t.getHours()) + ':' + pad(t.getMinutes());
+  $('date').value = t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate());
+}
+
+function setClock() {
+  if (!$('time').value || !$('date').value) return;
+  const now = new Date();
+  // keep the seconds running as they are, so the minute still turns over when it should
+  const target = new Date($('date').value + 'T' + $('time').value + ':' + String(now.getSeconds()).padStart(2, '0'));
+  offset = Math.round((target - now) / 1000);
+  sendWatch();
+}
+
+function buildScale() {
+  $('scale').replaceChildren(...[1, 2, 3, 4].map(n => {
+    const b = document.createElement('button');
+    b.textContent = n + '×';
+    b.className = n === scale ? 'on' : '';
+    b.addEventListener('click', () => { scale = n; store.set('scale', n); buildScale(); sizeFigures(); });
+    return b;
+  }));
+}
+
+// ------------------------------------------------------------------- stage --
+
+function sizeFigures() {
+  for (const f of figures) {
+    f.canvas.style.width = f.platform.w * scale + 'px';
+    f.canvas.style.height = f.platform.h * scale + 'px';
+  }
+}
+
+function buildStage(names) {
+  figures = names.map(name => {
+    const platform = project.platforms.find(p => p.name === name);
+    const el = document.createElement('figure');
+    if (platform.round) el.classList.add('round');
+    const screen = document.createElement('div');
+    screen.className = 'screen';
+    const canvas = document.createElement('canvas');
+    canvas.width = platform.w; canvas.height = platform.h;
+    screen.append(canvas);
+    const caption = document.createElement('figcaption');
+    const title = document.createElement('b');
+    title.textContent = WATCHES[name] || name;
+    const size = document.createElement('span');
+    size.textContent = (WATCHES[name] ? name + ' · ' : '') + `${platform.w}×${platform.h}` +
+                       (platform.color ? '' : ' · black & white');
+    const state = document.createElement('span');
+    state.className = 'state';
+    caption.append(title, size, state);
+    el.append(screen, caption);
+    return { el, canvas, ctx: canvas.getContext('2d'), platform, state, last: null, error: '' };
+  });
+  $('stage').replaceChildren(...figures.map(f => f.el));
+  sizeFigures();
+}
+
+function paint(figure, body) {
+  figure.last = body;
+  const view = new DataView(body.buffer, body.byteOffset, body.byteLength);
+  const w = view.getUint16(0, true), h = view.getUint16(2, true);
+  const raw = $('colours').value === 'raw';
+  const image = figure.ctx.createImageData(w, h);
+  const out = image.data;
+  for (let i = 0, n = w * h; i < n; i++) {
+    const v = body[5 + i] & 63;
+    if (raw) {
+      out[i * 4] = (v >> 4) * 85; out[i * 4 + 1] = (v >> 2 & 3) * 85; out[i * 4 + 2] = (v & 3) * 85;
+    } else {
+      const c = SCREEN[v];
+      out[i * 4] = c[0]; out[i * 4 + 1] = c[1]; out[i * 4 + 2] = c[2];
+    }
+    out[i * 4 + 3] = 255;
+  }
+  figure.ctx.putImageData(image, 0, 0);
+}
+
+const logLines = [];
+function log(text) {
+  logLines.push(new Date().toLocaleTimeString() + '  ' + text);
+  if (logLines.length > 200) logLines.shift();
+  $('log').textContent = logLines.join('\n');
+  $('log').hidden = false;
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+function showErrors() {
+  const seen = new Set(figures.map(f => f.error).filter(Boolean));
+  $('errors').textContent = [...seen].join('\n\n');
+  $('errors').hidden = !seen.size;
+}
+
+function status(figure, info) {
+  figure.el.classList.toggle('building', info.state === 'building');
+  figure.el.classList.toggle('error', info.state === 'error');
+  figure.state.textContent = info.state === 'running' ? '' : info.state === 'building' ? 'building…' : 'error';
+  if (info.state !== 'building') {
+    figure.error = info.log || '';   // compiler errors, or warnings from a build that worked
+    showErrors();
+  }
+}
+
+function keyName(number) {
+  const found = Object.entries(project.keys).find(([, n]) => String(n) === String(number));
+  return found ? found[0] : number;
+}
+
+function handleEvent(figure, text) {
+  if (text.startsWith('outbox')) {
+    // The watchface asked the phone for something; answer as the phone would, with its values.
+    if (figure === figures[0]) {
+      log('watch → phone: ' + text.slice(7).replace(/(\d+)=/g, (m, n) => keyName(n) + '='));
+      sendMessage();
+    }
+  } else if (figure === figures[0] || !text.startsWith('vibe')) {
+    log(figure.platform.name + ': ' + text);
+  }
+}
+
+async function openStream() {
+  if (streamAbort) streamAbort.abort();
+  const abort = streamAbort = new AbortController();
+  const names = [...document.querySelectorAll('#platforms input')].filter(i => i.checked).map(i => i.value);
+  buildStage(names);
+  showErrors();
+  if (!names.length) return;
+  await post('/api/cmd', { cmds: watchCommands(), msg: message() });
+  while (!abort.signal.aborted) {
+    try {
+      const response = await fetch(`/api/stream?project=${encodeURIComponent(project.id)}&platforms=${names.join(',')}`,
+                                   { signal: abort.signal });
+      const reader = response.body.getReader();
+      let buffer = new Uint8Array(0);
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const joined = new Uint8Array(buffer.length + value.length);
+        joined.set(buffer); joined.set(value, buffer.length);
+        buffer = joined;
+        let at = 0;
+        while (buffer.length - at >= 6) {
+          const length = new DataView(buffer.buffer, buffer.byteOffset + at + 2, 4).getUint32(0, true);
+          if (buffer.length - at - 6 < length) break;
+          const kind = String.fromCharCode(buffer[at]), figure = figures[buffer[at + 1]];
+          const body = buffer.slice(at + 6, at + 6 + length);
+          at += 6 + length;
+          if (!figure) continue;
+          if (kind === 'F') paint(figure, body);
+          else if (kind === 'S') status(figure, JSON.parse(new TextDecoder().decode(body)));
+          else if (kind === 'E') handleEvent(figure, new TextDecoder().decode(body));
+        }
+        buffer = buffer.slice(at);
+      }
+    } catch (e) {
+      if (abort.signal.aborted) return;
+    }
+    for (const f of figures) f.state.textContent = 'server not running';
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+}
+
+// -------------------------------------------------------------------- init --
+
+function chooseProject(id) {
+  project = projects.find(p => p.id === id) || projects[0];
+  store.set('project', project.id);
+  $('project').value = project.id;
+  document.title = project.name + ' · Pebble preview';
+  buildProject();
+  openStream();
+}
+
+async function init() {
+  buildScale();
+  projects = await (await fetch('/api/projects')).json();
+  if (!projects.length) {
+    $('errors').textContent = 'No Pebble watchfaces found next to pebble-preview.';
+    $('errors').hidden = false;
+    return;
+  }
+  $('project').replaceChildren(...projects.map(p => {
+    const o = document.createElement('option');
+    o.value = p.id; o.textContent = p.name;
+    return o;
+  }));
+  $('project').addEventListener('change', e => chooseProject(e.target.value));
+  for (const id of ['h24', 'battery', 'charging', 'connected', 'quiet', 'steps', 'obstruct']) {
+    $(id).addEventListener('input', () => { $('batteryValue').textContent = $('battery').value + '%'; sendWatch(); });
+  }
+  $('time').addEventListener('change', setClock);
+  $('date').addEventListener('change', setClock);
+  $('now').addEventListener('click', () => { offset = 0; showClock(); sendWatch(); });
+  $('tick').addEventListener('click', () => { offset += 60; showClock(); sendWatch(); });
+  $('relaunch').addEventListener('click', () => post('/api/relaunch', {}));
+  $('colours').addEventListener('change', () => {
+    store.set('colours', $('colours').value);
+    for (const f of figures) if (f.last) paint(f, f.last);
+  });
+  setInterval(() => { if (document.activeElement !== $('time') && document.activeElement !== $('date')) showClock(); }, 5000);
+  chooseProject(store.get('project', projects[0].id));
+}
+init();
+</script>
+</body>
+</html>
